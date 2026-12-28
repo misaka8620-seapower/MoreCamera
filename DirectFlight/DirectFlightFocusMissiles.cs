@@ -299,12 +299,12 @@ namespace DirectFlightMod
             if (dead != null) foreach (var k in dead) _trails.Remove(k);
         }
 
-        /// <summary>0=白光(红) 1=热像(白) 2=夜视(绿)，与地面 mod 一致。</summary>
+        /// <summary>0=白光(红) 1=白热(白) 2=夜视(绿)，与地面 mod 一致。</summary>
         private static int TrailMode()
         {
             if (!DirectFlightOpticalCamera.IsOpen) return 0;
             var m = DirectFlightOpticalCamera.FilterMode;
-            return m == DirectFlightOpticalCamera.OpticalFilterMode.Thermal ? 1
+            return m == DirectFlightOpticalCamera.OpticalFilterMode.WhiteHot ? 1
                  : m == DirectFlightOpticalCamera.OpticalFilterMode.Night ? 2 : 0;
         }
 

@@ -279,7 +279,7 @@ namespace DirectGroundMod
                 if (candidate._ap != null && candidate._ap._guidanceType == AmmunitionParameters.GuidanceType.IRHoming)
                 {
                     ViewThermal = true;
-                    DirectGroundThermal.SetMode(DirectGroundThermal.Mode.Gray);
+                    DirectGroundThermal.SetMode(DirectGroundThermal.Mode.WhiteHot);
                 }
                 else
                 {
@@ -349,7 +349,7 @@ namespace DirectGroundMod
             ViewThermal = !ViewThermal;
             try
             {
-                if (ViewThermal) DirectGroundThermal.SetMode(DirectGroundThermal.Mode.Gray);
+                if (ViewThermal) DirectGroundThermal.SetMode(DirectGroundThermal.Mode.WhiteHot);
                 else DirectGroundThermal.SetTvFilter();
             }
             catch { }

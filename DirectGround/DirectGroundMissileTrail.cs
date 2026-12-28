@@ -11,7 +11,7 @@ namespace DirectGroundMod
     /// <summary>
     /// 本车发射的导弹曳光拖尾（世界空间 TrailRenderer）。
     /// 颜色随当前观察滤镜自动切换：
-    ///   白光 = 红色发光；黑白热像 = 白色（BHOT 下最亮）；夜视 LLLTV = 绿色。
+    ///   白光 = 红色发光；白热 = 白色；夜视 LLLTV = 绿色。
     /// 雷达页时跟随炮镜窗口自己的滤镜档位。
     /// </summary>
     internal static class DirectGroundMissileTrail
@@ -240,13 +240,17 @@ namespace DirectGroundMod
             return new CiwsEntry { Go = go, Trail = tr, Uid = uid, ExpireAt = now + 3f };
         }
 
-        /// <summary>0=白光(红) 1=黑白热(白) 2=夜视(绿)。</summary>
+        /// <summary>0=白光(红) 1=白热(白) 2=夜视(绿)。</summary>
         private static int CurrentMode()
         {
             if (DirectGroundState.RadarViewOpen)
-                return DirectGroundScopeWindow.FilterMode;
+            {
+                int fm = DirectGroundScopeWindow.FilterMode;
+                return fm == 2 ? 2 : fm == 0 ? 0 : 1;
+            }
             var m = DirectGroundThermal.Current;
-            return m == DirectGroundThermal.Mode.Gray ? 1 : m == DirectGroundThermal.Mode.Green ? 2 : 0;
+            return m == DirectGroundThermal.Mode.WhiteHot ? 1
+                 : m == DirectGroundThermal.Mode.Green ? 2 : 0;
         }
 
         private static Entry Create(Missile ms, int mode)

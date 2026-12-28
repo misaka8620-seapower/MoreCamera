@@ -26,7 +26,7 @@ namespace DirectGroundMod
         // 雷达页炮镜窗口自己的倍率与滤镜（与第三人称/炮镜热像互不影响）
         private static float _zoom = 4f, _zoomTarget = 4f;
         private static bool _zoomInit;
-        private static int _filterMode; // 0=白光 1=黑白热 2=夜视 LLLTV
+        private static int _filterMode; // 0=白光 1=白热(WHOT, FK-3000 LUT) 2=夜视(LLLTV)
         private static FullscreenShaderToggleCycle _filter;
         private static Material _filterMat;
         private static string _filterName;
@@ -35,7 +35,7 @@ namespace DirectGroundMod
 
         internal static bool IsOpen { get { return _open; } }
         internal static Texture Texture { get { return _rt; } }
-        /// <summary>窗口滤镜档位：0=白光 1=黑白热 2=夜视（导弹拖尾配色用）。</summary>
+        /// <summary>窗口滤镜档位：0=白光 1=白热 2=夜视（导弹拖尾配色用）。</summary>
         internal static int FilterMode { get { return _filterMode; } }
 
         /// <summary>HUD 每帧设置窗口画面区域（屏幕坐标），供右键命中判断。</summary>
@@ -61,7 +61,7 @@ namespace DirectGroundMod
             _zoomTarget = _zoomTarget > mid ? cfg.ScopeZoomMin : max;
         }
 
-        /// <summary>N：炮镜窗口滤镜 白光 → 黑白热 → 夜视(LLLTV) → 白光。</summary>
+        /// <summary>N：炮镜窗口滤镜 白光 → 白热(WHOT) → 夜视(LLLTV) → 白光。</summary>
         internal static void CycleFilter()
         {
             _filterMode = (_filterMode + 1) % 3;
@@ -94,10 +94,19 @@ namespace DirectGroundMod
                     try { UnityEngine.Object.Destroy(_filterMat); } catch { }
                 }
                 _filterOwned = false; _filterMat = null; _filterName = null;
+                // 白热档不在窗口相机上用 overlay 材质，而是挂 AmplifyColorEffect + 白热 LUT
+                DirectGroundThermal.SetExtraWhiteHot(null, false);
                 if (_filterMode == 0) return;
-                string[] names = _filterMode == 1
-                    ? new[] { "ROS - BHOT", "FLIR - BHOT", "ROS - WHOT", "FLIR - WHOT", "FLIR" }
-                    : new[] { "LLLTV", "LLLTV-BW", "ROS - WHOT" };
+                if (_filterMode == 1)
+                {
+                    if (!DirectGroundThermal.SetExtraWhiteHot(_cam, true))
+                    {
+                        DirectGroundDebug.Warn("炮镜窗口白热 LUT 不可用");
+                        _filterMode = 0;
+                    }
+                    return;
+                }
+                string[] names = { "LLLTV", "LLLTV-BW", "ROS - WHOT" };
                 Material m = null;
                 foreach (var n in names)
                 {
@@ -105,11 +114,6 @@ namespace DirectGroundMod
                     if (m != null) { _filterName = n; break; }
                 }
                 if (m == null) { _filterMode = 0; return; }
-                if (_filterMode == 1)
-                {
-                    var tuned = DirectGroundThermal.TuneGrayMaterial(m);
-                    if (!ReferenceEquals(tuned, m)) { _filterOwned = true; m = tuned; }
-                }
                 _filterMat = m;
                 _filter.Configure(new[] { _filterMat }, new[] { _filterName }, 0, false, null);
             }
@@ -162,6 +166,7 @@ namespace DirectGroundMod
         internal static void Close()
         {
             if (!_open && _go == null && _rt == null) return;
+            try { DirectGroundThermal.SetExtraWhiteHot(null, false); } catch { }
             HideVehicle(false);
             if (_cam != null)
             {

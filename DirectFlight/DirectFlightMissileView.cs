@@ -313,9 +313,14 @@ namespace DirectFlightMod
                 ClearViewFilter();
                 Camera cam = DirectFlightHud.MainCam();
                 if (cam == null) return;
-                string[] names = ViewThermal
-                    ? new[] { "ROS - BHOT", "FLIR - BHOT", "ROS - WHOT", "FLIR - WHOT", "FLIR" }
-                    : new[] { "FLIR - TV", "LLLTV" };
+                if (ViewThermal)
+                {
+                    // 热像档：FK-3000 同款白热(WHOT) LUT，不再用原版 BHOT overlay / 单位提亮
+                    if (DirectFlightWhiteHot.Enable(cam))
+                        DirectFlightDebug.Info("DirectFlight: 导引头视角 白热 WHOT（FK-3000 LUT）");
+                    return;
+                }
+                string[] names = { "FLIR - TV", "LLLTV" };
                 for (int i = 0; i < names.Length; i++)
                 {
                     Material m = LoadFilter(names[i]);
@@ -325,8 +330,6 @@ namespace DirectFlightMod
                 _filter = cam.GetComponent<FullscreenShaderToggleCycle>();
                 if (_filter == null) _filter = cam.gameObject.AddComponent<FullscreenShaderToggleCycle>();
                 _filter.Configure(new[] { _filterMat }, new[] { _filterName }, 0, false, null);
-                // 与地面导引头热像一致：热像时单位白热/隐藏冷粒子
-                DirectFlightThermalUnits.SetActive(ViewThermal);
             }
             catch { }
         }
@@ -335,6 +338,11 @@ namespace DirectFlightMod
         {
             try
             {
+                if (ViewThermal)
+                {
+                    DirectFlightWhiteHot.Tick();
+                    return;
+                }
                 if (_filter == null || _filterMat == null) return;
                 var mats = _filter.fullscreenMaterials;
                 if (mats == null || mats.Length != 1 || mats[0] != _filterMat)
@@ -346,6 +354,7 @@ namespace DirectFlightMod
         private static void ClearViewFilter()
         {
             try { if (_filter != null) _filter.ClearOpticalConfiguration(); } catch { }
+            DirectFlightWhiteHot.Disable();
             DirectFlightThermalUnits.SetActive(false);
             _filter = null;
             _filterMat = null;

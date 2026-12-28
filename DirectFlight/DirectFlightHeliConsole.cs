@@ -148,8 +148,8 @@ namespace DirectFlightMod
 
                 if (DirectFlightFocus.OpticalActive)
                 {
-                    string fm = DirectFlightOpticalCamera.FilterMode == DirectFlightOpticalCamera.OpticalFilterMode.Thermal
-                        ? T("HeliOpticalThermal", "热像")
+                    string fm = DirectFlightOpticalCamera.FilterMode == DirectFlightOpticalCamera.OpticalFilterMode.WhiteHot
+                        ? T("HeliOpticalWhiteHot", "白热")
                         : DirectFlightOpticalCamera.FilterMode == DirectFlightOpticalCamera.OpticalFilterMode.Night
                             ? T("HeliOpticalNight", "夜视")
                             : T("HeliOpticalWhite", "白光");

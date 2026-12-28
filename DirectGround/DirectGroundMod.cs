@@ -41,6 +41,8 @@ namespace DirectGroundMod
             catch (Exception e) { DirectGroundDebug.Warn("发射器装载补丁异常: " + e); }
             try { DirectGroundInputGuard.ApplyAll(_harmony); }
             catch (Exception e) { DirectGroundDebug.Warn("输入补丁异常: " + e); }
+            try { DirectGroundThermal.ApplyPatch(_harmony); }
+            catch (Exception e) { DirectGroundDebug.Warn("热像 LUT 补丁异常: " + e); }
 
             try
             {

@@ -52,8 +52,8 @@ namespace DirectFlightMod
         private static SensorSystem _sensor;
         private static Helicopter _sensorHost;
 
-        // 光学模式：白光是原始彩色画面，不带任何滤镜；热像/夜视才套滤镜（2026-12-06 用户）
-        internal enum OpticalFilterMode { White, Thermal, Night }
+        // 光学模式：白光是原始彩色画面，不带任何滤镜；白热(WHOT)/夜视才套滤镜
+        internal enum OpticalFilterMode { White, WhiteHot, Night }
         private static OpticalFilterMode _filterMode = OpticalFilterMode.White;
         internal static OpticalFilterMode FilterMode { get { return _filterMode; } }
 
@@ -67,7 +67,7 @@ namespace DirectFlightMod
         private static FieldInfo _fLut, _fBlend, _fExposure, _fUseVolumes, _fUseDepthMask;
         private static object _oldLut, _oldBlend, _oldExposure, _oldUseVolumes, _oldUseDepthMask;
         private static bool _ampSaved, _ampActive;
-        private static Texture2D _grayLut, _greenLut;
+        private static Texture2D _greenLut;
 
         internal static bool IsOpen { get { return _open; } }
         internal static Vector3 Dir { get { return _dir; } }
@@ -173,12 +173,12 @@ namespace DirectFlightMod
             catch (Exception e) { DirectFlightDebug.Info("DirectFlight: 光学镜头开启异常: " + e.Message); }
         }
 
-        /// <summary>N：白光（无滤镜）→ 热像（灰阶/黑白热）→ 夜视（LLLTV）→ 白光。</summary>
+        /// <summary>N：白光（无滤镜）→ 白热 WHOT（FK-3000 LUT）→ 夜视（LLLTV）→ 白光。</summary>
         internal static void CycleFilterMode()
         {
             if (!_open) return;
-            _filterMode = _filterMode == OpticalFilterMode.White ? OpticalFilterMode.Thermal
-                        : _filterMode == OpticalFilterMode.Thermal ? OpticalFilterMode.Night
+            _filterMode = _filterMode == OpticalFilterMode.White ? OpticalFilterMode.WhiteHot
+                        : _filterMode == OpticalFilterMode.WhiteHot ? OpticalFilterMode.Night
                         : OpticalFilterMode.White;
             ApplyFilterForMode();
         }
@@ -192,16 +192,31 @@ namespace DirectFlightMod
                 DirectFlightDebug.Info("DirectFlight: 光学模式 白光（无滤镜）");
                 return;
             }
+            if (_filterMode == OpticalFilterMode.WhiteHot)
+            {
+                // 白热：不套原版 overlay、不刷白单位/隐藏粒子，只做整屏亮度反相 LUT（FK-3000 同款）
+                ClearFilter();
+                DirectFlightThermalUnits.SetActive(false);
+                Camera whCam = DirectFlightHud.MainCam();
+                if (whCam != null && DirectFlightWhiteHot.Enable(whCam))
+                {
+                    DirectFlightDebug.Info("DirectFlight: 光学模式 白热 WHOT（FK-3000 LUT）");
+                    return;
+                }
+                DirectFlightDebug.Info("DirectFlight: 白热 LUT 不可用，退回白光");
+                _filterMode = OpticalFilterMode.White;
+                ClearFilter();
+                return;
+            }
             try
             {
                 Camera cam = DirectFlightHud.MainCam();
                 if (cam == null) return;
+                DirectFlightWhiteHot.Disable();
                 RestoreAmplify();
                 _filter = cam.GetComponent<FullscreenShaderToggleCycle>();
                 if (_filter == null) _filter = cam.gameObject.AddComponent<FullscreenShaderToggleCycle>();
-                string[] names = _filterMode == OpticalFilterMode.Thermal
-                    ? new[] { "ROS - BHOT", "FLIR - BHOT", "ROS - WHOT", "FLIR - WHOT", "FLIR" }
-                    : new[] { "LLLTV", "LLLTV-BW", "ROS - WHOT" };
+                string[] names = { "LLLTV", "LLLTV-BW", "ROS - WHOT" };
                 ReleaseOwnedMaterial();
                 _filterMat = null; _filterName = null;
                 for (int i = 0; i < names.Length; i++)
@@ -209,32 +224,20 @@ namespace DirectFlightMod
                     Material m = LoadFilter(names[i]);
                     if (m != null) { _filterMat = m; _filterName = names[i]; break; }
                 }
-                // 热像：按地面 mod 同款调暗（克隆材质，不改游戏共享材质）
-                if (_filterMat != null && _filterMode == OpticalFilterMode.Thermal)
-                {
-                    Material tuned = TuneGrayMaterial(_filterMat);
-                    if (!ReferenceEquals(tuned, _filterMat))
-                    {
-                        _filterMat = tuned;
-                        _filterOwned = true;
-                    }
-                }
                 if (_filterMat != null)
                 {
                     _filter.Configure(new[] { _filterMat }, new[] { _filterName }, 0, false, null);
-                    DirectFlightThermalUnits.SetActive(_filterMode == OpticalFilterMode.Thermal);
-                    DirectFlightDebug.Info("DirectFlight: 光学模式 " +
-                        (_filterMode == OpticalFilterMode.Thermal ? "热像 " : "夜视 ") + _filterName);
+                    DirectFlightThermalUnits.SetActive(false);
+                    DirectFlightDebug.Info("DirectFlight: 光学模式 夜视 " + _filterName);
                 }
-                else if (ApplyAmplify(cam, _filterMode == OpticalFilterMode.Night))
+                else if (ApplyAmplify(cam, true))
                 {
                     // 原版滤镜缺失：用自制 AmplifyColor LUT（地面 mod 后备）
                     _filter = null;
                     _filterMat = null;
                     _filterName = null;
-                    DirectFlightThermalUnits.SetActive(_filterMode == OpticalFilterMode.Thermal);
-                    DirectFlightDebug.Info("DirectFlight: 光学模式 " +
-                        (_filterMode == OpticalFilterMode.Thermal ? "热像（LUT 后备）" : "夜视（LUT 后备）"));
+                    DirectFlightThermalUnits.SetActive(false);
+                    DirectFlightDebug.Info("DirectFlight: 光学模式 夜视（LUT 后备）");
                 }
                 else
                 {
@@ -512,42 +515,15 @@ namespace DirectFlightMod
                 cam.fieldOfView = Mathf.Clamp(_baseFov / Mathf.Max(1f, _zoom), 0.5f, 120f);
                 MaintainHidden();
                 MaintainFilter();
+                if (_filterMode == OpticalFilterMode.WhiteHot) DirectFlightWhiteHot.Tick();
                 DirectFlightThermalUnits.TickWhiteGlow(_filterMode == OpticalFilterMode.White);
-                if (_filterMode == OpticalFilterMode.Thermal) DirectFlightThermalUnits.TickScan();
                 var cm = Singleton<CameraManager>.Instance;
                 if (cm != null) cm.OverrideFOV = true;
             }
             catch { }
         }
 
-        // ================= 光学滤镜（灰阶 TV/热像） =================
-
-        private static void ApplyFilter()
-        {
-            try
-            {
-                Camera cam = DirectFlightHud.MainCam();
-                if (cam == null) return;
-                _filter = cam.GetComponent<FullscreenShaderToggleCycle>();
-                if (_filter == null) _filter = cam.gameObject.AddComponent<FullscreenShaderToggleCycle>();
-                if (_filterMat == null)
-                {
-                    string[] names = { "FLIR - TV", "ROS - BHOT", "FLIR - BHOT", "ROS - WHOT", "FLIR" };
-                    for (int i = 0; i < names.Length; i++)
-                    {
-                        Material m = LoadFilter(names[i]);
-                        if (m != null) { _filterMat = m; _filterName = names[i]; break; }
-                    }
-                }
-                if (_filterMat != null)
-                {
-                    _filter.Configure(new[] { _filterMat }, new[] { _filterName }, 0, false, null);
-                    DirectFlightDebug.Info("DirectFlight: 光学滤镜 " + _filterName);
-                }
-                else DirectFlightDebug.Info("DirectFlight: 未找到光学滤镜材质，光学保持白光");
-            }
-            catch (Exception e) { DirectFlightDebug.Info("DirectFlight: 光学滤镜异常: " + e.Message); }
-        }
+        // ================= 光学滤镜（夜视 LLLTV） =================
 
         private static void MaintainFilter()
         {
@@ -565,6 +541,7 @@ namespace DirectFlightMod
         private static void ClearFilter()
         {
             try { if (_filter != null) _filter.ClearOpticalConfiguration(); } catch { }
+            DirectFlightWhiteHot.Disable();
             RestoreAmplify();
             ReleaseOwnedMaterial();
             _filterMat = null;
@@ -579,37 +556,6 @@ namespace DirectFlightMod
                 try { UnityEngine.Object.Destroy(_filterMat); } catch { }
             }
             _filterOwned = false;
-        }
-
-        /// <summary>地面 mod 同款热像调暗：克隆原版材质，Contrast×0.65、Brightness−0.10。</summary>
-        private static Material TuneGrayMaterial(Material src)
-        {
-            if (src == null) return null;
-            try
-            {
-                var m = new Material(src);
-                m.name = src.name + " (DF dim)";
-                bool tuned = false;
-                if (m.HasProperty("_Contrast"))
-                {
-                    float c = m.GetFloat("_Contrast");
-                    m.SetFloat("_Contrast", c * 0.65f);
-                    tuned = true;
-                }
-                if (m.HasProperty("_Brightness"))
-                {
-                    float b = m.GetFloat("_Brightness");
-                    m.SetFloat("_Brightness", b - 0.10f);
-                    tuned = true;
-                }
-                if (!tuned)
-                {
-                    UnityEngine.Object.Destroy(m);
-                    return src;
-                }
-                return m;
-            }
-            catch { return src; }
         }
 
         // ---------------- AmplifyColor LUT 后备（地面 mod 同款） ----------------
@@ -638,9 +584,8 @@ namespace DirectFlightMod
                     if (_fUseDepthMask != null) _oldUseDepthMask = _fUseDepthMask.GetValue(_amp);
                     _ampSaved = true;
                 }
-                if (_grayLut == null) _grayLut = BuildLut(false);
                 if (_greenLut == null) _greenLut = BuildLut(true);
-                _fLut.SetValue(_amp, green ? (object)_greenLut : _grayLut);
+                _fLut.SetValue(_amp, _greenLut);
                 ApplyAmplifyValues();
                 _ampActive = true;
                 return true;

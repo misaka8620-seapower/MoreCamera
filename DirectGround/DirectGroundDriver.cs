@@ -72,7 +72,7 @@ namespace DirectGroundMod
                     float radarWheel = Input.GetAxis("Mouse ScrollWheel");
                     if (Mathf.Abs(radarWheel) > 0.001f && !DirectGroundHud.TryListWheel(radarWheel))
                         DirectGroundHud.RadarWheelZoom(radarWheel);
-                    // 炮镜窗口：右键变倍（需鼠标在窗口上）、N 切滤镜（白光/黑白热/夜视）
+                    // 炮镜窗口：右键变倍（需鼠标在窗口上）、N 切滤镜（白光/白热/夜视）
                     if (cfg.ScopeZoom != KeyCode.None && Input.GetKeyDown(cfg.ScopeZoom) &&
                         DirectGroundScopeWindow.MouseOverWindow)
                         DirectGroundScopeWindow.ToggleZoom();
@@ -478,7 +478,7 @@ namespace DirectGroundMod
             if (GUILayout.Button(DirectGroundUiText.T("panel_lang") + ": " + (DirectGroundUiText.IsCn ? "中文" : "EN")))
                 DirectGroundUiText.ToggleLanguage();
             string tm = DirectGroundThermal.Current == DirectGroundThermal.Mode.Off ? DirectGroundUiText.T("thermal_off")
-                      : DirectGroundThermal.Current == DirectGroundThermal.Mode.Gray ? DirectGroundUiText.T("thermal_gray")
+                      : DirectGroundThermal.Current == DirectGroundThermal.Mode.WhiteHot ? DirectGroundUiText.T("thermal_whot", "白热")
                       : DirectGroundUiText.T("thermal_green");
             if (GUILayout.Button(DirectGroundUiText.T("panel_thermal") + ": " + tm))
                 DirectGroundThermal.Cycle();

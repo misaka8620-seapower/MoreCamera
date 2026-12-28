@@ -172,11 +172,11 @@ namespace DirectFlightMod
                     fs, TextAnchor.MiddleCenter,
                     DirectFlightMissileView.AimLocked ? Green : new Color(1f, 0.9f, 0.25f), 320f * s);
                 Label(new Vector2(center.x, hgt - 96f * s),
-                    "左键 解锁/锁定   滚轮 变倍   右键 8x/24x   N 热像/TV   M 退出",
+                    "左键 解锁/锁定   滚轮 变倍   右键 8x/24x   N 白热/TV   M 退出",
                     fs, TextAnchor.MiddleCenter, new Color(0.75f, 0.78f, 0.8f, 0.9f), 760f * s);
                 Label(new Vector2(center.x, hgt - 124f * s),
                     "倍率 " + DirectFlightMissileView.ViewZoom.ToString("0.#") + "x   " +
-                    (DirectFlightMissileView.ViewThermal ? "热像" : "FLIR-TV"),
+                    (DirectFlightMissileView.ViewThermal ? "白热" : "FLIR-TV"),
                     fs, TextAnchor.MiddleCenter, Green, 420f * s);
             }
             catch { }

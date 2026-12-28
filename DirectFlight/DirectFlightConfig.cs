@@ -50,7 +50,7 @@ namespace DirectFlightMod
         public KeyCode HeliSecondaryFireKey = KeyCode.Mouse0; // 直升机：CIWS/Gun 副武器开火
         public KeyCode LaserToggleKey = KeyCode.RightShift;   // 直升机：激光照射开关（发射激光导弹后自动开）
         public KeyCode HeliOpticalKey = KeyCode.V;       // 直升机光学视角开关（2026-12-06 用户；直升机的 V=光学，固定翼 V=切武器）
-        public KeyCode HeliOpticalModeKey = KeyCode.N;   // 光学模式：白光 → 热像 → 夜视 → 白光（默认白光不带滤镜）
+        public KeyCode HeliOpticalModeKey = KeyCode.N;   // 光学模式：白光 → 白热(WHOT) → 夜视(LLLTV) → 白光（默认白光不带滤镜）
         public KeyCode ThirdPersonNightVisionKey = KeyCode.N; // 第三人称独立夜视（直升机/飞控固定翼）
         public KeyCode HeliMissileViewKey = KeyCode.M;       // 直升机 MITL 导弹导引头视角（人在回路）
         public KeyCode CinemaFilterKey = KeyCode.J;          // 飞控第三人称游戏画面滤镜（只调色，无颗粒/暗角）

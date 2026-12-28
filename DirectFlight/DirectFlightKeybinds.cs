@@ -53,7 +53,7 @@ namespace DirectFlightMod
             Add("HeliSecondaryFireKey", "副武器（CIWS/Gun）开火（直升机/固定翼）", "HeliSecondaryFireKey");
             Add("LaserToggleKey", "激光照射开关", "LaserToggleKey");
             Add("HeliOpticalKey", "光学视角（直升机）", "HeliOpticalKey");
-            Add("HeliOpticalModeKey", "光学模式（白光/热像/夜视）", "HeliOpticalModeKey");
+            Add("HeliOpticalModeKey", "光学模式（白光/白热/夜视）", "HeliOpticalModeKey");
             Add("ThirdPersonNightVisionKey", "第三人称夜视（直升机/飞控）", "ThirdPersonNightVisionKey");
             Add("HeliMissileViewKey", "导弹导引头视角（MITL）", "HeliMissileViewKey");
             Add("CinemaFilterKey", "游戏画面滤镜（第三人称）", "CinemaFilterKey");

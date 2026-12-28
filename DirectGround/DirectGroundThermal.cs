@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using HarmonyLib;
 using SeaPower;
 using UnityEngine;
 
@@ -13,8 +14,8 @@ namespace DirectGroundMod
     /// </summary>
     internal static class DirectGroundThermal
     {
-        // Off=白光, Gray=黑白热成像(BHOT), Green=夜视(LLLTV)
-        internal enum Mode { Off, Gray, Green }
+        // Off=白光, WhiteHot=白热(FK-3000 同款 LUT), Green=夜视(LLLTV)
+        internal enum Mode { Off, WhiteHot, Green }
         internal static Mode Current { get; private set; } = Mode.Off;
         // 第三人称 / 炮镜各自的热像档位，互不影响
         private static Mode _tpMode = Mode.Off;
@@ -25,7 +26,26 @@ namespace DirectGroundMod
         private static FieldInfo _fLut, _fBlend, _fExposure, _fUseVolumes, _fUseDepthMask;
         private static object _oldLut, _oldBlend, _oldExposure, _oldUseVolumes, _oldUseDepthMask;
         private static bool _ampSaved, _ampActive;
-        private static Texture2D _grayLut, _greenLut;
+        private static Texture2D _greenLut;
+
+        // ---- 白热(WHOT)：照搬工坊 FK-3000 (3860309175) 的做法 ----
+        // Harmony 拦截 AmplifyColorBase.OnRenderImage，渲染前临时把 LUT 换成自制白热 LUT，
+        // 渲染后立即还原游戏原来的 LUT/混合参数（不破坏游戏的动态调色状态）。
+        private static FieldInfo _fLut2, _fBlendTex, _fBlendTex2, _fMask;
+        private static Harmony _whotHarmony;
+        private static bool _whotHookInstalled;
+        private static Texture2D _whotLut;
+        private static bool _whotMainActive, _whotMainWasEnabled;
+        private static Component _extraAmp;
+        private static bool _whotExtraActive, _whotExtraWasEnabled;
+
+        internal struct WhiteHotPalette
+        {
+            public bool saved;
+            public Texture lut1, lut2, blend1, blend2, mask;
+            public bool depthMask, volumes;
+            public float blendAmount;
+        }
 
         // 原版滤镜回退
         private static FullscreenShaderToggleCycle _cycle;
@@ -35,8 +55,6 @@ namespace DirectGroundMod
         private static bool _tvActive;
         private static Material _tvMat;
         private static string _tvName = "FLIR - TV";
-        // 黑白热像：克隆原版滤镜材质并调暗亮部（不修改游戏共享材质）
-        private static Material _tunedFilterMat;
 
         private static Material _unitMat;
         private static float _nextScan;
@@ -54,12 +72,14 @@ namespace DirectGroundMod
         private static readonly HashSet<int> WeaponSeenObjects = new HashSet<int>();
         private static readonly HashSet<int> MissileGlowObjects = new HashSet<int>();
 
-        /// <summary>N 键 / 面板按钮：当前视角按 白光 → 黑白热 → 夜视(LLLTV) → 白光 循环。</summary>
+        /// <summary>N 键 / 面板按钮：当前视角按 白光 → 白热(WHOT) → 夜视(LLLTV) → 白光 循环。</summary>
         internal static void Cycle()
         {
             bool scope = DirectGroundState.ScopeOpen;
             Mode cur = scope ? _scopeMode : _tpMode;
-            Mode next = cur == Mode.Off ? Mode.Gray : cur == Mode.Gray ? Mode.Green : Mode.Off;
+            Mode next = cur == Mode.Off ? Mode.WhiteHot
+                      : cur == Mode.WhiteHot ? Mode.Green
+                      : Mode.Off;
             if (scope) _scopeMode = next;
             else _tpMode = next;
             ApplyMode(next);
@@ -96,18 +116,23 @@ namespace DirectGroundMod
                 if (cam == null) { DirectGroundDebug.Warn("热成像: 主相机为空"); return; }
 
                 bool nightVision = mode == Mode.Green;
-                // 夜视(LLLTV) 只套滤镜，不把单位刷白/隐藏烟雾，保持真实夜视观感
-                if (!nightVision) EnsureUnitMaterial();
-                // 原版滤镜优先：Gray=黑热(BHOT)，场景变黑、热目标发亮；LLLTV=夜视；LUT 只作后备
-                bool filterOk = ApplyFallbackFilter(cam, mode);
-                bool isBhot = filterOk && !string.IsNullOrEmpty(_filterName) &&
-                              _filterName.IndexOf("BHOT", StringComparison.OrdinalIgnoreCase) >= 0;
-                if (!nightVision)
+                if (mode == Mode.WhiteHot)
                 {
-                    SetUnitTint(mode, isBhot);
-                    Scan();
+                    // 白热(WHOT)：照搬 FK-3000，只做整屏亮度反相 LUT（不改单位材质、不隐藏粒子）
+                    if (ApplyWhiteHot(cam))
+                    {
+                        DirectGroundDebug.Info("热成像开启: WhiteHot（FK-3000 白热 LUT）");
+                        DirectGroundState.Message(DirectGroundUiText.T("msg_thermal") + " " +
+                            DirectGroundUiText.T("thermal_whot", "白热"));
+                        return;
+                    }
+                    DirectGroundDebug.Warn("热成像: 白热 LUT 不可用");
+                    Current = Mode.Off;
+                    RestoreAll();
+                    return;
                 }
-
+                // 夜视(LLLTV) 只套滤镜，不把单位刷白/隐藏烟雾，保持真实夜视观感；LUT 只作后备
+                bool filterOk = ApplyFallbackFilter(cam, mode);
                 if (filterOk)
                 {
                     DirectGroundDebug.Info((nightVision ? "夜视开启: " : "热成像开启: ") + mode + "（原版滤镜 " + _filterName + "）");
@@ -123,12 +148,8 @@ namespace DirectGroundMod
                     RestoreAll();
                     return;
                 }
-                if (nightVision)
-                    DirectGroundState.Message(DirectGroundUiText.T("msg_nv", "夜视：") + " " +
-                        DirectGroundUiText.T("thermal_green", "LLLTV"));
-                else
-                    DirectGroundState.Message(DirectGroundUiText.T("msg_thermal") + " " +
-                        DirectGroundUiText.T("thermal_gray"));
+                DirectGroundState.Message(DirectGroundUiText.T("msg_nv", "夜视：") + " " +
+                    DirectGroundUiText.T("thermal_green", "LLLTV"));
             }
             catch (Exception e)
             {
@@ -155,6 +176,20 @@ namespace DirectGroundMod
                 }
                 return;
             }
+            if (Current == Mode.WhiteHot)
+            {
+                // 白热 LUT 在 OnRenderImage 里逐帧临时替换；这里只保证 AmplifyColor 组件没被游戏关掉
+                try
+                {
+                    if (_whotMainActive && _amp != null)
+                    {
+                        var bh = _amp as Behaviour;
+                        if (bh != null && !bh.enabled) bh.enabled = true;
+                    }
+                }
+                catch { }
+                return;
+            }
             try
             {
                 if (_ampActive) ApplyAmplifyValues();
@@ -164,12 +199,6 @@ namespace DirectGroundMod
                     if (mats == null || mats.Length != 1 || mats[0] != _filterMat)
                         _cycle.Configure(new[] { _filterMat }, new[] { _filterName }, 0, false, null);
                 }
-                // 只有黑白热成像才持续刷白单位/隐藏烟雾；夜视(LLLTV)保持原始画面
-                if (Current == Mode.Gray && Time.unscaledTime >= _nextScan)
-                {
-                    _nextScan = Time.unscaledTime + 0.5f;
-                    Scan();
-                }
             }
             catch (Exception e) { DirectGroundDebug.Warn("热成像 Tick 异常: " + e.Message); }
         }
@@ -177,6 +206,7 @@ namespace DirectGroundMod
         internal static void Disable()
         {
             RestoreAll();
+            try { SetExtraWhiteHot(null, false); } catch { }
             Current = Mode.Off;
             _tpMode = Mode.Off;
             _scopeMode = Mode.Off;
@@ -220,7 +250,7 @@ namespace DirectGroundMod
             try
             {
                 if (_fLut != null && _amp != null)
-                    _fLut.SetValue(_amp, Current == Mode.Gray ? (object)_grayLut : _greenLut);
+                    _fLut.SetValue(_amp, _greenLut);
                 ApplyAmplifyValues();
             }
             catch { }
@@ -252,9 +282,8 @@ namespace DirectGroundMod
                     if (_fUseDepthMask != null) _oldUseDepthMask = _fUseDepthMask.GetValue(_amp);
                     _ampSaved = true;
                 }
-                if (_grayLut == null) _grayLut = BuildLut(false);
                 if (_greenLut == null) _greenLut = BuildLut(true);
-                _fLut.SetValue(_amp, mode == Mode.Gray ? (object)_grayLut : _greenLut);
+                _fLut.SetValue(_amp, _greenLut);
                 ApplyAmplifyValues();
                 _ampActive = true;
                 return true;
@@ -275,6 +304,209 @@ namespace DirectGroundMod
                 if (_fExposure != null) _fExposure.SetValue(_amp, 1f);
                 if (_fUseVolumes != null) _fUseVolumes.SetValue(_amp, false);
                 if (_fUseDepthMask != null) _fUseDepthMask.SetValue(_amp, false);
+            }
+            catch { }
+        }
+
+        // ---------------- 白热(WHOT) LUT：FK-3000 同款 ----------------
+
+        /// <summary>安装 AmplifyColorBase.OnRenderImage 的渲染拦截（Prefix 换 LUT / Postfix 还原）。</summary>
+        internal static void ApplyPatch(Harmony harmony)
+        {
+            _whotHarmony = harmony;
+            TryInstallWhiteHotHook();
+        }
+
+        private static bool TryInstallWhiteHotHook()
+        {
+            if (_whotHookInstalled) return true;
+            try
+            {
+                if (_whotHarmony == null) return false;
+                Type t = FindType("AmplifyColorBase") ?? FindType("AmplifyColorEffect");
+                if (t == null) return false;
+                MethodInfo m = null;
+                for (Type x = t; x != null && m == null; x = x.BaseType)
+                    m = x.GetMethod("OnRenderImage",
+                        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly,
+                        null, new[] { typeof(RenderTexture), typeof(RenderTexture) }, null);
+                if (m == null) return false;
+                MethodInfo pre = typeof(DirectGroundThermal).GetMethod(nameof(WhiteHotPrefix),
+                    BindingFlags.Static | BindingFlags.NonPublic);
+                MethodInfo post = typeof(DirectGroundThermal).GetMethod(nameof(WhiteHotPostfix),
+                    BindingFlags.Static | BindingFlags.NonPublic);
+                if (pre == null || post == null) return false;
+                _whotHarmony.Patch(m, prefix: new HarmonyMethod(pre), postfix: new HarmonyMethod(post));
+                _whotHookInstalled = true;
+                DirectGroundDebug.Info("[热像] 白热 LUT 拦截已安装: " + t.FullName + ".OnRenderImage");
+                return true;
+            }
+            catch (Exception e)
+            {
+                DirectGroundDebug.Warn("[热像] 白热 LUT 拦截安装失败: " + e.Message);
+                return false;
+            }
+        }
+
+        private static bool EnsureAmplifyFields(Type t)
+        {
+            if (_fLut == null) _fLut = FindField(t, "LutTexture");
+            if (_fLut2 == null) _fLut2 = FindField(t, "LutTexture2");
+            if (_fBlend == null) _fBlend = FindField(t, "BlendAmount");
+            if (_fBlendTex == null) _fBlendTex = FindField(t, "LutBlendTexture");
+            if (_fBlendTex2 == null) _fBlendTex2 = FindField(t, "LutBlendTexture2");
+            if (_fMask == null) _fMask = FindField(t, "MaskTexture");
+            if (_fExposure == null) _fExposure = FindField(t, "Exposure");
+            if (_fUseVolumes == null) _fUseVolumes = FindField(t, "UseVolumes");
+            if (_fUseDepthMask == null) _fUseDepthMask = FindField(t, "UseDepthMask");
+            return _fLut != null;
+        }
+
+        /// <summary>FK-3000 Controls.WhiteHot：亮度加权后反向映射（亮→暗、暗→白），夹在 9..246。</summary>
+        private static byte WhiteHotValue(int r, int g, int b)
+        {
+            double lum = (0.25 * r + 0.6 * g + 0.15 * b) / 31.0;
+            return (byte)Math.Max(9.0, Math.Min(246.0, 246.0 - 237.0 * lum));
+        }
+
+        /// <summary>1024×32 RGBA32 线性 3D LUT（32×32×32），布局与 AmplifyColor/Unity 3D LUT 一致。</summary>
+        private static Texture2D BuildWhiteHotLut()
+        {
+            var tex = new Texture2D(1024, 32, TextureFormat.RGBA32, false, true);
+            tex.name = "DG_WhiteHotLut";
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+            tex.anisoLevel = 0;
+            var px = new Color32[1024 * 32];
+            for (int i = 0; i < 32; i++)        // 蓝
+                for (int j = 0; j < 32; j++)    // 绿
+                    for (int k = 0; k < 32; k++) // 红
+                    {
+                        byte b = WhiteHotValue(k, j, i);
+                        px[j * 1024 + i * 32 + k] = new Color32(b, b, b, 255);
+                    }
+            tex.SetPixels32(px);
+            tex.Apply(false, true);
+            return tex;
+        }
+
+        private static bool ApplyWhiteHot(Camera cam)
+        {
+            try
+            {
+                if (!TryInstallWhiteHotHook()) return false;
+                Type t = FindType("AmplifyColorEffect") ?? FindType("AmplifyColorBase");
+                if (t == null) { DirectGroundDebug.Warn("[热像] 未找到 AmplifyColorEffect 类型"); return false; }
+                Component amp = cam.GetComponent(t);
+                if (amp == null) { DirectGroundDebug.Warn("[热像] 主相机没有 AmplifyColorEffect"); return false; }
+                if (!EnsureAmplifyFields(t)) { DirectGroundDebug.Warn("[热像] AmplifyColorEffect 字段不匹配"); return false; }
+                if (_whotLut == null) _whotLut = BuildWhiteHotLut();
+                var bh = amp as Behaviour;
+                _whotMainWasEnabled = bh == null || bh.enabled;
+                if (bh != null && !bh.enabled) bh.enabled = true;
+                _amp = amp;
+                _whotMainActive = true;
+                return true;
+            }
+            catch (Exception e)
+            {
+                DirectGroundDebug.Warn("[热像] 白热 LUT 启用失败: " + e.Message);
+                return false;
+            }
+        }
+
+        /// <summary>雷达页炮镜窗口（独立相机）的白热档：给窗口相机挂 AmplifyColorEffect 并用同款 LUT。</summary>
+        internal static bool SetExtraWhiteHot(Camera cam, bool on)
+        {
+            try
+            {
+                if (!on || cam == null)
+                {
+                    if (_extraAmp != null)
+                    {
+                        var ob = _extraAmp as Behaviour;
+                        if (ob != null) { try { ob.enabled = _whotExtraWasEnabled; } catch { } }
+                    }
+                    _extraAmp = null;
+                    _whotExtraActive = false;
+                    _whotExtraWasEnabled = false;
+                    return true;
+                }
+                if (!TryInstallWhiteHotHook()) return false;
+                Type t = FindType("AmplifyColorEffect") ?? FindType("AmplifyColorBase");
+                if (t == null) return false;
+                Component amp = cam.GetComponent(t);
+                if (amp == null) amp = cam.gameObject.AddComponent(t);
+                if (amp == null || !EnsureAmplifyFields(t)) return false;
+                // 新挂上的组件还没走过 Start/Update：主动调一次 CheckCamera 让它绑定 ownerCamera
+                try
+                {
+                    MethodInfo cc = t.GetMethod("CheckCamera", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (cc != null) cc.Invoke(amp, null);
+                }
+                catch { }
+                if (_whotLut == null) _whotLut = BuildWhiteHotLut();
+                var b = amp as Behaviour;
+                _whotExtraWasEnabled = b == null || b.enabled;
+                if (b != null && !b.enabled) b.enabled = true;
+                _extraAmp = amp;
+                _whotExtraActive = true;
+                return true;
+            }
+            catch (Exception e)
+            {
+                DirectGroundDebug.Warn("[热像] 炮镜窗口白热 LUT 失败: " + e.Message);
+                return false;
+            }
+        }
+
+        private static void WhiteHotPrefix(object __instance, out WhiteHotPalette __state)
+        {
+            __state = default(WhiteHotPalette);
+            try
+            {
+                if (__instance == null || _whotLut == null || _fLut == null) return;
+                bool target = (_whotMainActive && _amp != null && ReferenceEquals(__instance, _amp))
+                           || (_whotExtraActive && _extraAmp != null && ReferenceEquals(__instance, _extraAmp));
+                if (!target) return;
+                var st = new WhiteHotPalette
+                {
+                    saved = true,
+                    lut1 = _fLut.GetValue(__instance) as Texture,
+                    lut2 = _fLut2 != null ? _fLut2.GetValue(__instance) as Texture : null,
+                    blend1 = _fBlendTex != null ? _fBlendTex.GetValue(__instance) as Texture : null,
+                    blend2 = _fBlendTex2 != null ? _fBlendTex2.GetValue(__instance) as Texture : null,
+                    mask = _fMask != null ? _fMask.GetValue(__instance) as Texture : null,
+                    depthMask = _fUseDepthMask != null && (bool)_fUseDepthMask.GetValue(__instance),
+                    volumes = _fUseVolumes != null && (bool)_fUseVolumes.GetValue(__instance),
+                    blendAmount = _fBlend != null ? Convert.ToSingle(_fBlend.GetValue(__instance)) : 0f
+                };
+                __state = st;
+                _fLut.SetValue(__instance, _whotLut);
+                if (_fLut2 != null) _fLut2.SetValue(__instance, _whotLut);
+                if (_fBlendTex != null) _fBlendTex.SetValue(__instance, null);
+                if (_fBlendTex2 != null) _fBlendTex2.SetValue(__instance, null);
+                if (_fMask != null) _fMask.SetValue(__instance, null);
+                if (_fBlend != null) _fBlend.SetValue(__instance, 0f);
+                if (_fUseDepthMask != null) _fUseDepthMask.SetValue(__instance, false);
+                if (_fUseVolumes != null) _fUseVolumes.SetValue(__instance, false);
+            }
+            catch { }
+        }
+
+        private static void WhiteHotPostfix(object __instance, WhiteHotPalette __state)
+        {
+            if (!__state.saved || __instance == null) return;
+            try
+            {
+                if (_fLut != null) _fLut.SetValue(__instance, __state.lut1);
+                if (_fLut2 != null) _fLut2.SetValue(__instance, __state.lut2);
+                if (_fBlendTex != null) _fBlendTex.SetValue(__instance, __state.blend1);
+                if (_fBlendTex2 != null) _fBlendTex2.SetValue(__instance, __state.blend2);
+                if (_fMask != null) _fMask.SetValue(__instance, __state.mask);
+                if (_fBlend != null) _fBlend.SetValue(__instance, __state.blendAmount);
+                if (_fUseDepthMask != null) _fUseDepthMask.SetValue(__instance, __state.depthMask);
+                if (_fUseVolumes != null) _fUseVolumes.SetValue(__instance, __state.volumes);
             }
             catch { }
         }
@@ -336,10 +568,8 @@ namespace DirectGroundMod
             {
                 _cycle = cam.GetComponent<FullscreenShaderToggleCycle>();
                 if (_cycle == null) _cycle = cam.gameObject.AddComponent<FullscreenShaderToggleCycle>();
-                // 灰(BHOT 黑热)：冷背景黑、热目标亮。之前优先 WHOT 会把整个场景刷白。
-                string[] names = mode == Mode.Gray
-                    ? new[] { "ROS - BHOT", "FLIR - BHOT", "ROS - WHOT", "FLIR - WHOT", "FLIR" }
-                    : new[] { "LLLTV", "LLLTV-BW", "ROS - WHOT" };
+                // 夜视(LLLTV) 滤镜
+                string[] names = { "LLLTV", "LLLTV-BW", "ROS - WHOT" };
                 _filterMat = null; _filterName = null;
                 foreach (string n in names)
                 {
@@ -347,13 +577,6 @@ namespace DirectGroundMod
                     if (m != null) { _filterMat = m; _filterName = n; break; }
                 }
                 if (_filterMat == null) return false;
-                // 黑白热：复制一份原版材质并调渲染参数，避免白色过亮（不动游戏共享材质）
-                if (mode == Mode.Gray)
-                {
-                    var tuned = TuneGrayMaterial(_filterMat);
-                    if (!ReferenceEquals(tuned, _filterMat)) _tunedFilterMat = tuned;
-                    _filterMat = tuned;
-                }
                 _cycle.Configure(new[] { _filterMat }, new[] { _filterName }, 0, false, null);
                 return true;
             }
@@ -364,51 +587,6 @@ namespace DirectGroundMod
         internal static Material LoadOverlay(string name)
         {
             return LoadFilter(name);
-        }
-
-        /// <summary>
-        /// 克隆原版黑白热滤镜材质并调暗亮部（主要降 _Contrast，约 2.83）。
-        /// 只改副本，不影响游戏自己的光学视图；返回的克隆由调用方销毁。
-        /// </summary>
-        internal static Material TuneGrayMaterial(Material src)
-        {
-            if (src == null) return null;
-            try
-            {
-                var m = new Material(src);
-                m.name = src.name + " (DG dim)";
-                bool tuned = false;
-                string info = "";
-                if (m.HasProperty("_Contrast"))
-                {
-                    float c = m.GetFloat("_Contrast");
-                    float nc = c * 0.65f;
-                    m.SetFloat("_Contrast", nc);
-                    tuned = true;
-                    info += " Contrast " + c.ToString("0.00") + "→" + nc.ToString("0.00");
-                }
-                if (m.HasProperty("_Brightness"))
-                {
-                    float b = m.GetFloat("_Brightness");
-                    float nb = b - 0.10f;
-                    m.SetFloat("_Brightness", nb);
-                    tuned = true;
-                    info += " Brightness " + b.ToString("0.00") + "→" + nb.ToString("0.00");
-                }
-                if (!tuned)
-                {
-                    UnityEngine.Object.Destroy(m);
-                    DirectGroundDebug.Info("[热像] 滤镜无可调参数（Contrast/Brightness），使用原材质 " + src.name);
-                    return src;
-                }
-                DirectGroundDebug.Info("[热像] 已克隆并调暗滤镜材质 " + src.name + info);
-                return m;
-            }
-            catch (Exception e)
-            {
-                DirectGroundDebug.Warn("滤镜克隆调暗失败: " + e.Message);
-                return src;
-            }
         }
 
         private static Material LoadFilter(string name)
@@ -748,6 +926,22 @@ namespace DirectGroundMod
 
         private static void RestoreAll()
         {
+            // 白热 LUT：如果当初是临时打开的 AmplifyColor 组件，离开时恢复关闭
+            if (_whotMainActive)
+            {
+                try
+                {
+                    if (!_whotMainWasEnabled && _amp != null)
+                    {
+                        var bh = _amp as Behaviour;
+                        if (bh != null) bh.enabled = false;
+                    }
+                }
+                catch { }
+            }
+            _whotMainActive = false;
+            _whotMainWasEnabled = false;
+
             RestoreScopeHighlight();
             foreach (var s in SmokeStates)
                 if (s.R != null) { try { s.R.enabled = s.Enabled; } catch { } }
@@ -781,11 +975,6 @@ namespace DirectGroundMod
             _ampSaved = false;
 
             try { if (_cycle != null) _cycle.ClearOpticalConfiguration(); } catch { }
-            if (_tunedFilterMat != null)
-            {
-                try { UnityEngine.Object.Destroy(_tunedFilterMat); } catch { }
-                _tunedFilterMat = null;
-            }
             _cycle = null;
             _filterMat = null;
             _filterName = null;

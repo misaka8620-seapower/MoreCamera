@@ -138,7 +138,7 @@ namespace DirectFlightMod
                 {
                     if (cfg.HeliOpticalKey != KeyCode.None && Input.GetKeyDown(cfg.HeliOpticalKey))
                         DirectFlightHeli.ToggleOptical();
-                    // 光学模式：白光（无滤镜）→ 热像 → 夜视 → 白光
+                    // 光学模式：白光（无滤镜）→ 白热(WHOT) → 夜视(LLLTV) → 白光
                     if (DirectFlightFocus.OpticalActive && cfg.HeliOpticalModeKey != KeyCode.None
                         && Input.GetKeyDown(cfg.HeliOpticalModeKey))
                         DirectFlightOpticalCamera.CycleFilterMode();

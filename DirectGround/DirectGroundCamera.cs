@@ -29,6 +29,7 @@ namespace DirectGroundMod
         private static readonly Dictionary<GameObject, int> SavedLayers = new Dictionary<GameObject, int>();
         private static int _oldMask;
         private static bool _hidden;
+        private static int _appliedFrame = -1;
 
         internal static Camera MainCam
         {
@@ -66,6 +67,21 @@ namespace DirectGroundMod
                 {
                     h.Patch(late, postfix: new HarmonyMethod(typeof(DirectGroundCamera), nameof(Postfix)));
                     DirectGroundDebug.Info("已挂载 GameLateUpdater.lateUpdate 相机接管");
+                    // 关键：GameLateUpdater.lateUpdate 内部顺序是
+                    // DynamicSky → CameraManager(写游戏相机) → TerrainSatelite → AutogenManager。
+                    // AutogenManager.OnLateUpdate 会用当时的主相机写入全局着色器变量
+                    // camPos / camDir / AUTOGEN_UNITY_MATRIX_VP（植被 AutogenVegetation、城市
+                    // AutogenCity 都靠它做实例剔除/LOD）。如果只在 lateUpdate 末尾 Postfix 写相机，
+                    // 自动生成系统采样到的是游戏的跟随相机，而真正渲染用的是 mod 相机，
+                    // 两套矩阵不一致 → 树木和城市图层闪烁。因此在 TerrainSatelite / AutogenManager
+                    // 之前再挂 Prefix，先写好 mod 相机（同帧只应用一次，由 _appliedFrame 去重）。
+                    var terrainLate = AccessTools.Method(typeof(TerrainSatelite), "OnLateUpdate");
+                    if (terrainLate != null)
+                        h.Patch(terrainLate, prefix: new HarmonyMethod(typeof(DirectGroundCamera), nameof(Prefix)));
+                    var autogenLate = AccessTools.Method(typeof(AutogenManager), "OnLateUpdate");
+                    if (autogenLate != null)
+                        h.Patch(autogenLate, prefix: new HarmonyMethod(typeof(DirectGroundCamera), nameof(Prefix)));
+                    DirectGroundDebug.Info("已挂载 TerrainSatelite/AutogenManager.OnLateUpdate 前置相机");
                     return;
                 }
                 // 老版本回退：没有 GameLateUpdater 时仍挂 CameraManager.OnLateUpdate
@@ -79,7 +95,20 @@ namespace DirectGroundMod
 
         private static void Postfix()
         {
+            ApplyOnce();
+        }
+
+        private static void Prefix()
+        {
+            ApplyOnce();
+        }
+
+        /// <summary>一帧只应用一次（无论从后半段 Postfix 还是自动生成系统前的 Prefix 进入）。</summary>
+        private static void ApplyOnce()
+        {
             if (!DirectGroundState.IsActive) return;
+            if (_appliedFrame == Time.frameCount) return;
+            _appliedFrame = Time.frameCount;
             try { ApplyNow(); } catch (Exception e) { DirectGroundDebug.Warn("相机异常: " + e.Message); }
             try { DirectGroundThermal.ApplyLate(); } catch { }
         }

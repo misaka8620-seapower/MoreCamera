@@ -95,6 +95,10 @@ namespace DirectFlightMod
             try { DirectFlightOpticalCamera.ApplyPatch(_harmony); }
             catch (Exception e) { DirectFlightDebug.Info("DirectFlight: 光学相机补丁异常: " + e); }
 
+            // 光学白热(WHOT)：照搬 FK-3000，拦截 AmplifyColorBase.OnRenderImage 临时换 LUT
+            try { DirectFlightWhiteHot.ApplyPatch(_harmony); }
+            catch (Exception e) { DirectFlightDebug.Info("DirectFlight: 白热 LUT 补丁异常: " + e); }
+
             try
             {
                 var go = new GameObject("DirectFlightDriver");

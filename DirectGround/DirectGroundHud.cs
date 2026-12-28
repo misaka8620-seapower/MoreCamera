@@ -247,7 +247,7 @@ namespace DirectGroundMod
             switch (DirectGroundThermal.Current)
             {
                 case DirectGroundThermal.Mode.Green:
-                case DirectGroundThermal.Mode.Gray:
+                case DirectGroundThermal.Mode.WhiteHot:
                     // 热成像分划 = 绿色
                     main = accent = RetGreen;
                     break;
