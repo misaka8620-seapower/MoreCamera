@@ -78,6 +78,9 @@ namespace DirectFlightMod
         public float ChaseLookSensitivity = 3f;
         public float ChaseBack = 31.5f;
         public float ChaseHeight = 4.2f;
+        // ---- 自动追尾距离（2026-12-30 用户：按飞机 mesh 大小自动判断摄像机距离）----
+        public bool AutoChaseDistance = true;   // 开=按机体 mesh 包围盒自动算追尾后距/高度；关=用上面的 ChaseBack/ChaseHeight 固定值
+        public float AutoChaseFill = 0.58f;     // 机体包围球角半径占半视场的比例（0.58≈原默认 31.5m 对典型战斗机）
         public float ChaseSmooth = 6f;
         public float FpsFov = 60f;
 
@@ -89,7 +92,10 @@ namespace DirectFlightMod
         public float ControlSmoothing = 0.35f; // 鼠标控制律输出平滑（Lerp 系数 0~1，越大越跟手）
 
         // ---- 鼠标自动飞控（RC 式，2026-09-05 授权照搬 TickMouseFlight；数值=RC config 默认）----
-        public float MouseStickGain = 8f;     // 鼠标虚拟摇杆积分增益（度/鼠标单位；2026-09-07 用户"幅度太小不跟手" 3→8）
+        public float MouseStickGain = 8f;     // 鼠标 aim 灵敏度（度/鼠标单位，开源 MouseFlight mouseSensitivity；2026-09-07 用户"幅度太小不跟手" 3→8）
+        // ---- 开源 MouseFlight (brihernandez/MouseFlight) 自动飞控参数（Demo Plane.RunAutopilot 默认值）----
+        public float MouseFlightSensitivity = 5f;        // 目标点机体局部坐标 → 杆量增益（开源 sensitivity=5）
+        public float MouseFlightAggressiveTurnDeg = 10f; // 机头-目标夹角 ≥ 该角 → 满幅滚向目标；正前 → 改平（开源 aggressiveTurnAngle=10）
         public float MouseAimMaxDeg = 75f;    // 虚拟摇杆最大角（度，RC 硬编码 75）
         public float MouseStickReturn = 8f;   // 虚拟摇杆自动回中速度（度/秒 ×dt；RC=8；0=不回中/战雷式）
         public bool MouseFlightInvertY = false; // 鼠标 Y 反转（RC 无 cfg 键，默认 false）
@@ -603,6 +609,8 @@ namespace DirectFlightMod
                 ThrottleRampTime = ReadFloat("ThrottleRampTime", ThrottleRampTime);
                 ControlSmoothing = ReadFloat("ControlSmoothing", ControlSmoothing);
                 MouseStickGain = ReadFloat("MouseStickGain", MouseStickGain);
+                MouseFlightSensitivity = Mathf.Max(0.1f, ReadFloat("MouseFlightSensitivity", MouseFlightSensitivity));
+                MouseFlightAggressiveTurnDeg = Mathf.Max(0.01f, ReadFloat("MouseFlightAggressiveTurnDeg", MouseFlightAggressiveTurnDeg));
                 MouseAimMaxDeg = ReadFloat("MouseAimMaxDeg", MouseAimMaxDeg);
                 MouseStickReturn = ReadFloat("MouseStickReturn", MouseStickReturn);
                 MouseFlightInvertY = ReadBool("MouseFlightInvertY", MouseFlightInvertY);
@@ -738,6 +746,8 @@ namespace DirectFlightMod
                 ChaseLookSensitivity = ReadFloat("ChaseLookSensitivity", ChaseLookSensitivity);
                 ChaseBack = ReadFloat("ChaseBack", ChaseBack);
                 ChaseHeight = ReadFloat("ChaseHeight", ChaseHeight);
+                AutoChaseDistance = ReadBool("AutoChaseDistance", AutoChaseDistance);
+                AutoChaseFill = ReadFloat("AutoChaseFill", AutoChaseFill);
                 ChaseSmooth = ReadFloat("ChaseSmooth", ChaseSmooth);
                 FpsFov = ReadFloat("FpsFov", FpsFov);
                 IrScanConeDeg = ReadFloat("IrScanConeDeg", IrScanConeDeg);

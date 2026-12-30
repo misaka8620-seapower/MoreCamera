@@ -75,6 +75,8 @@ dotnet build AceCombat/AceCombat.csproj       -c Release
 
 [MIT](LICENSE)
 
+Third-party code: the mouse auto-flight control law in `DirectFlight/DirectFlightMouseFlight.cs` is adapted from [MouseFlight](https://github.com/brihernandez/MouseFlight) by Brian Hernandez (MIT). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## 中文
 
 Sea Power 的 AnchorChain 模组，提供相机视角与直接操控功能。本仓库包含发布包 `StreamingAssets/More Camera/` 中全部 4 个 DLL 的源代码。
@@ -147,3 +149,5 @@ dotnet build AceCombat/AceCombat.csproj       -c Release
 ### 许可
 
 [MIT](LICENSE)
+
+第三方代码：`DirectFlight/DirectFlightMouseFlight.cs` 的鼠标自动飞控控制律移植自 [MouseFlight](https://github.com/brihernandez/MouseFlight)（作者 Brian Hernandez，MIT 许可），详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

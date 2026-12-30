@@ -25,6 +25,85 @@ namespace DirectFlightMod
         private static float _lookYaw;
         private static float _lookPitch;
 
+        // ---- 自动追尾距离（2026-12-30 用户：按飞机 mesh 大小自动判断摄像机距离）----
+        private static bool _autoDistComputed;
+        private static bool _autoDistValid;
+        private static float _autoBackM;
+        private static float _autoHeightM;
+
+        private static void ResetAutoDistance()
+        {
+            _autoDistComputed = false;
+            _autoDistValid = false;
+            _autoBackM = 0f;
+            _autoHeightM = 0f;
+        }
+
+        /// <summary>按机体 mesh 包围盒（Renderer 本地包围盒 8 角点 → 机体本地系）求包围球半径 R（米），
+        /// 再按默认半视场取追尾距离 d = R / sin(半视场 × AutoChaseFill)，高度沿用 ChaseHeight/ChaseBack 的比例。
+        /// 找不到 mesh 渲染器则返回 false（回退到 cfg 固定 ChaseBack/ChaseHeight）。</summary>
+        private static void ComputeAutoDistance(ObjectBase host)
+        {
+            _autoDistComputed = true;
+            _autoDistValid = false;
+            try
+            {
+                Transform ht = host.transform;
+                Renderer[] rends = host.GetComponentsInChildren<Renderer>(false);
+                if (rends == null || rends.Length == 0) return;
+                Vector3 mn = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+                Vector3 mx = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+                bool any = false;
+                for (int k = 0; k < rends.Length; k++)
+                {
+                    Renderer r = rends[k];
+                    if (r == null) continue;
+                    // 跳过粒子/线条/拖尾等特效渲染器，只统计网格本体（Mesh / SkinnedMesh）
+                    if (r is ParticleSystemRenderer || r is LineRenderer || r is TrailRenderer) continue;
+                    bool skinned = r is SkinnedMeshRenderer;
+                    if (!skinned && r.GetComponent<MeshFilter>() == null) continue;
+                    Bounds lb;
+                    try { lb = r.localBounds; } catch { continue; }
+                    Vector3 c = lb.center, e = lb.extents;
+                    if (e.sqrMagnitude < 1e-12f) continue;
+                    Matrix4x4 m = r.transform.localToWorldMatrix;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        Vector3 corner = new Vector3(
+                            c.x + ((i & 1) == 0 ? -e.x : e.x),
+                            c.y + ((i & 2) == 0 ? -e.y : e.y),
+                            c.z + ((i & 4) == 0 ? -e.z : e.z));
+                        Vector3 wp = m.MultiplyPoint3x4(corner);
+                        Vector3 lp = ht.InverseTransformPoint(wp);
+                        mn = Vector3.Min(mn, lp);
+                        mx = Vector3.Max(mx, lp);
+                        any = true;
+                    }
+                }
+                if (!any) return;
+                Vector3 halfM = (mx - mn) * (DirectFlightGeo.MeterPerUnit * 0.5f);
+                float radiusM = halfM.magnitude; // 包围球半径（米）
+                if (radiusM < 0.5f) return;
+                var cfg = DirectFlightConfig.Loaded;
+                float baseFov = Mathf.Clamp(DefaultFov(), 1f, 120f);
+                float halfFov = baseFov * 0.5f * Mathf.Deg2Rad;
+                float fill = Mathf.Clamp(cfg.AutoChaseFill, 0.1f, 1.5f);
+                float sinA = Mathf.Sin(Mathf.Clamp(halfFov * fill, 0.02f, 1.5f));
+                float backM = radiusM / Mathf.Max(0.02f, sinA);
+                backM = Mathf.Clamp(backM, 5f, 400f);
+                float ratio = cfg.ChaseBack > 0.01f ? cfg.ChaseHeight / cfg.ChaseBack : 0.133f;
+                _autoBackM = backM;
+                _autoHeightM = backM * ratio;
+                _autoDistValid = true;
+                DirectFlightDebug.Info($"[追尾自动距离] mesh 包围盒 {((mx - mn) * DirectFlightGeo.MeterPerUnit)} m，半径 {radiusM:0.0}m → 后距 {_autoBackM:0.0}m 高 {_autoHeightM:0.0}m");
+            }
+            catch (Exception e)
+            {
+                _autoDistValid = false;
+                DirectFlightDebug.Info("[追尾自动距离] 计算异常: " + e.Message);
+            }
+        }
+
         // FOV（第三人称专属）
         private static float _tpFov = 60f;
         private static float _tpTargetFov = 60f; // 平滑目标（右键切换式放大用，2026-09-08 用户同第一人称）
@@ -163,7 +242,13 @@ namespace DirectFlightMod
             Quaternion pivotRot = Quaternion.LookRotation(viewDir, perp);
 
             const float m2unit = 1f / 67.2f;
-            Vector3 camLocal = new Vector3(0f, cfg.ChaseHeight * m2unit, -cfg.ChaseBack * m2unit);
+            float backM = cfg.ChaseBack, heightM = cfg.ChaseHeight;
+            if (cfg.AutoChaseDistance)
+            {
+                if (!_autoDistComputed) ComputeAutoDistance(host);
+                if (_autoDistValid) { backM = _autoBackM; heightM = _autoHeightM; }
+            }
+            Vector3 camLocal = new Vector3(0f, heightM * m2unit, -backM * m2unit);
             // 位置：pivot 锚在机体原点，相机为其子级后上方，转 pivot 即绕飞机观察
             Vector3 targetPos = host.transform.position + pivotRot * camLocal + pivotRot * (_adj * m2unit);
 
@@ -212,6 +297,7 @@ namespace DirectFlightMod
             _host = host;
             _inited = false;
             _adj = Vector3.zero;
+            ResetAutoDistance();
             _cvBaseSet = false;
             _upRefSet = false;
             _lookYaw = 0f; _lookPitch = 0f;
@@ -227,6 +313,7 @@ namespace DirectFlightMod
             if (_host == null) return;
             _host = null;
             _inited = false;
+            ResetAutoDistance();
             _cvBaseSet = false;
             _lookYaw = 0f; _lookPitch = 0f;
             _rmbZoomed = false;
